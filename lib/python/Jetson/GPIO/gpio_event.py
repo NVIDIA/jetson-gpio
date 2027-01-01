@@ -45,7 +45,6 @@ import ctypes
 import time
 
 from Jetson.GPIO import gpio_cdev as cdev
-from datetime import datetime
 
 try:
     InterruptedError = InterruptedError
@@ -414,13 +413,11 @@ def _edge_handler(thread_name, fileno, channel, poll_timeout):
                 raise RuntimeError("GPIO object does not exists")
 
             # debounce the input event for the specified bouncetime
-            time = datetime.now()
-            time = time.second * 1E6 + time.microsecond
+            now = time.monotonic()
             if (gpio_obj.bouncetime is None or
-                    (time - gpio_obj.lastcall >
-                        gpio_obj.bouncetime * 1000) or
-                    (gpio_obj.lastcall == 0) or gpio_obj.lastcall > time):
-                gpio_obj.lastcall = time
+                    (gpio_obj.lastcall == 0) or
+                    ((now - gpio_obj.lastcall) * 1000 > gpio_obj.bouncetime)):
+                gpio_obj.lastcall = now
                 gpio_obj.event_occurred = True
 
                 #update to the original list
