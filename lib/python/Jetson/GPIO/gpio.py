@@ -222,17 +222,18 @@ def _cleanup_one(ch_info):
     del _channel_configuration[ch_info.channel]
 
     # clean gpio config
-    # clean up chip
-    if ch_info.chip_fd:
-        gpio_cdev.close_chip(ch_info.chip_fd)
-        ch_info.chip_fd = None
-        if ch_info.gpio_chip in _chip_fd:
-            del _chip_fd[ch_info.gpio_chip]
-
     # clean up line
     if ch_info.line_handle:
         gpio_cdev.close_line(ch_info.line_handle)
         ch_info.line_handle = None
+
+    # clean up chip: the chip fd is shared by all channels of the same chip,
+    # so close it only when the last of them is gone
+    if ch_info.chip_fd:
+        ch_info.chip_fd = None
+        if not any(info.chip_fd and info.gpio_chip == ch_info.gpio_chip
+                   for info in _channel_data.values()):
+            gpio_cdev.close_chip(_chip_fd.pop(ch_info.gpio_chip, None))
 
 
 def _cleanup_all():
@@ -421,11 +422,19 @@ def add_event_detect(channel, edge, callback=None, bouncetime=None, polltime=0.2
         elif bouncetime < 0:
             raise ValueError("bouncetime must be an integer greater than 0")
 
+    # leave the running detection alone
+    if event.gpio_event_added(ch_info.gpio_chip, channel):
+        warnings.warn("Warning: event is already added, ignore new added event", RuntimeWarning)
+        return
+
     if ch_info.line_handle:
         gpio_cdev.close_line(ch_info.line_handle)
+        ch_info.line_handle = None
 
     request = gpio_cdev.request_event(ch_info.line_offset, edge, ch_info.consumer)
     event.add_edge_detect(ch_info.chip_fd, ch_info.gpio_chip, channel, request, bouncetime, polltime)
+    # the event fd now owns the line
+    ch_info.line_handle = request.fd
 
     if callback is not None:
         event.add_edge_callback(ch_info.gpio_chip, channel, lambda: callback(channel))
@@ -506,11 +515,22 @@ def wait_for_edge(channel, edge, bouncetime=None, timeout=None):
         elif timeout < 0:
             raise ValueError("Timeout must greater than 0")
 
+    # leave the running detection alone
+    if event.gpio_event_added(ch_info.gpio_chip, channel):
+        raise RuntimeError("Conflicting edge detection event already exists "
+                           "for this GPIO channel")
+
     if ch_info.line_handle:
         gpio_cdev.close_line(ch_info.line_handle)
+        ch_info.line_handle = None
 
     request = gpio_cdev.request_event(ch_info.line_offset, edge, ch_info.consumer)
-    result = event.blocking_wait_for_edge(ch_info.chip_fd, ch_info.gpio_chip, channel, request, bouncetime, timeout)
+    try:
+        result = event.blocking_wait_for_edge(ch_info.chip_fd, ch_info.gpio_chip, channel, request, bouncetime, timeout)
+    finally:
+        # the event fd now owns the line
+        if request.fd > 0:
+            ch_info.line_handle = request.fd
 
     # If not error, result == channel. If timeout occurs while waiting,
     # result == None. If error occurs, result == -1 means channel is
