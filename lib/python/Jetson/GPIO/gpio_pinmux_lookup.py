@@ -37,8 +37,8 @@ def lookup_mux_register(gpio_pin, pin_defs):
     for pin_def in pin_defs:
         board_mode_pin_num = pin_def[3]
         if board_mode_pin_num == gpio_pin:
-            #return the register address
-            return pin_def[9]
+            #return the register address (only some models have this column)
+            return pin_def[9] if len(pin_def) > 9 else None
     
     return -1
 
@@ -71,6 +71,10 @@ def main():
     
     if pin_register_address == -1:
         print(f"Error: GPIO pin {gpio_pin} not found in {model} pin definitions", file=sys.stderr)
+        sys.exit(1)
+
+    if pin_register_address is None:
+        print(f"Error: pinmux register addresses are not available for {model}", file=sys.stderr)
         sys.exit(1)
 
 
